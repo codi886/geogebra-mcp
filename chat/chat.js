@@ -5,13 +5,12 @@ import WebSocket from "ws";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { launchGeoGebraApp, notify, spawnClaude } from "../platform.js";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
 const APP_PORT = Number(process.env.GEOGEBRA_APP_DEBUG_PORT || 9333);
-const FLATPAK_ID = "org.geogebra.GeoGebra";
 const log = (...a) => console.error("[geogebra-chat]", ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -31,13 +30,13 @@ async function targets() {
 async function reachable() { try { return (await targets()).length > 0; } catch { return false; } }
 
 if (!(await reachable())) {
-  spawn("flatpak", ["run", FLATPAK_ID, `--remote-debugging-port=${APP_PORT}`], { detached: true, stdio: "ignore" }).unref();
+  try { launchGeoGebraApp(APP_PORT); } catch (e) { log(e.message); notify("GeoGebra-Chat", e.message); process.exit(1); }
   const until = Date.now() + 45000;
   while (!(await reachable())) {
     if (Date.now() > until) {
       const msg = "GeoGebra-App meldet sich nicht. Läuft sie schon ohne Chat? Dann schließen und neu starten.";
       log(msg);
-      spawn("notify-send", ["GeoGebra-Chat", msg], { stdio: "ignore" });
+      notify("GeoGebra-Chat", msg);
       process.exit(1);
     }
     await sleep(500);
@@ -89,7 +88,10 @@ fs.writeFileSync(MCP_CFG, JSON.stringify({
     },
   },
 }));
-process.on("exit", () => { try { fs.unlinkSync(MCP_CFG); } catch {} });
+const SYS_FILE = path.join(os.tmpdir(), `geogebra-chat-system-${process.pid}.txt`);
+fs.writeFileSync(SYS_FILE, SYSTEM);
+process.on("exit", () => { for (const f of [MCP_CFG, SYS_FILE]) try { fs.unlinkSync(f); } catch {} });
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 
 let sessionId = null;
 let running = null;
@@ -110,11 +112,13 @@ const STEP_NAMES = {
 };
 
 function ask(text) {
-  const args = ["-p", text, "--output-format", "stream-json", "--verbose",
+  // Prompt über stdin, System-Prompt als Datei: keine Zeilenumbrüche/Sonderzeichen in der Befehlszeile (wichtig für Windows)
+  const args = ["-p", "--output-format", "stream-json", "--verbose",
     "--mcp-config", MCP_CFG, "--strict-mcp-config", "--allowedTools", "mcp__geogebra",
-    "--append-system-prompt", SYSTEM];
+    "--append-system-prompt-file", SYS_FILE];
   if (sessionId) args.push("--resume", sessionId);
-  const p = spawn("claude", args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawnClaude(args, { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+  p.stdin.end(text);
   running = p;
   let buf = "", gotText = false, errText = "";
   p.stdout.on("data", (d) => {

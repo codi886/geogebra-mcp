@@ -7,7 +7,7 @@ import { z } from "zod";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { launchGeoGebraApp, openUrl } from "./platform.js";
 import { fileURLToPath } from "node:url";
 
 const PORT = Number(process.env.GEOGEBRA_MCP_PORT || 8765);
@@ -79,7 +79,6 @@ async function callBrowser(method, params, timeoutMs) {
 
 // ---------- GeoGebra-Desktop-App (Flatpak, Electron) über DevTools-Protokoll ----------
 const APP_PORT = Number(process.env.GEOGEBRA_APP_DEBUG_PORT || 9333);
-const FLATPAK_ID = "org.geogebra.GeoGebra";
 const BRIDGE_SRC = () => fs.readFileSync(path.join(ROOT, "public/bridge.js"), "utf8");
 let cdp = null; // { ws, id, pending }
 
@@ -128,8 +127,7 @@ async function callApp(method, params, timeoutMs) {
 
 async function openApp() {
   if (!(await appReachable())) {
-    spawn("flatpak", ["run", FLATPAK_ID, `--remote-debugging-port=${APP_PORT}`],
-      { detached: true, stdio: "ignore" }).unref();
+    launchGeoGebraApp(APP_PORT);
     const until = Date.now() + 45000;
     while (!(await appReachable())) {
       if (Date.now() > until) throw new Error(
@@ -191,7 +189,7 @@ server.registerTool("geogebra_open", {
     return text(`GeoGebra im Browser ist verbunden (${URL_BASE}).`);
   }
   const url = URL_BASE + (app ? `?app=${app}` : "");
-  spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
+  openUrl(url);
   await waitForPage(45000);
   return text(`GeoGebra im Browser geöffnet und verbunden: ${url}`);
 }));

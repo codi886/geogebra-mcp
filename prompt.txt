@@ -1,0 +1,83 @@
+Richte mir auf diesem PC das Projekt "geogebra-mcp" komplett ein. Es verbindet Claude Code mit der GeoGebra-Classic-6-App und blendet in der App einen Chat ein. Arbeite selbstständig und prüfe jeden Schritt. Frag mich nur, wenn du wirklich nicht weiterkommst, zum Beispiel bei einem Login oder einem Installer, der eine Bestätigung braucht.
+
+Finde zuerst heraus, ob das System Windows oder Linux ist, und nimm dann den passenden Weg.
+
+1. Voraussetzungen (fehlende installieren)
+- Node.js, mindestens Version 18. Mit `node -v` prüfen.
+  - Windows: `winget install OpenJS.NodeJS.LTS`
+  - Linux: über den Paketmanager.
+- git und die GitHub-CLI gh.
+  - Windows: `winget install Git.Git GitHub.cli`
+  - Mit `gh auth status` prüfen. Falls ich nicht angemeldet bin, soll ich `gh auth login` selbst ausführen.
+- GeoGebra Classic 6, die Desktop-App (nicht GeoGebra Classic 5 und nicht die Rechner-Suite).
+  - Linux: `flatpak install -y flathub org.geogebra.GeoGebra`
+  - Windows: `winget install GeoGebra.Classic` oder den Installer von https://www.geogebra.org/download ("GeoGebra Classic 6").
+- Claude Code selbst läuft schon, sonst würdest du das hier nicht lesen.
+
+2. Projekt holen
+- Repo klonen: `gh repo clone codi886/geogebra-mcp`
+  - Linux: nach ~/geogebra-mcp
+  - Windows: nach %USERPROFILE%\geogebra-mcp
+- Im Projektordner `npm install` ausführen.
+
+3. MCP-Server bei Claude Code anmelden, für alle Ordner
+- `claude mcp add --scope user geogebra -- node <ABSOLUTER_PFAD>/server.js`
+- Mit `claude mcp get geogebra` prüfen.
+
+4. GeoGebra-App finden (wichtig unter Windows)
+- platform.js sucht die App selbst:
+  - Linux: über Flatpak.
+  - Windows: in %LOCALAPPDATA%\GeoGebra_6\app-*\GeoGebra.exe und ähnlichen Ordnern.
+- Teste das mit:
+  `node -e "import('./platform.js').then(m=>console.log(m.findGeoGebraApp()))"`
+- Wenn dabei null herauskommt oder der Pfad falsch ist:
+  - Such die echte GeoGebra.exe, zum Beispiel über die Startmenü-Verknüpfung oder mit
+    `Get-ChildItem $env:LOCALAPPDATA,$env:ProgramFiles -Recurse -Filter GeoGebra.exe -ErrorAction SilentlyContinue`.
+  - Trag den Pfad in platform.js ein, damit es dauerhaft funktioniert.
+  - Notfalls setzt du die Benutzer-Umgebungsvariable GEOGEBRA_APP_CMD auf den vollen Pfad.
+- Achtung: Es muss die echte GeoGebra.exe sein, die den Parameter --remote-debugging-port=9333 annimmt. Ein Starter wie Update.exe gibt diesen Parameter nicht weiter.
+
+5. Testen (GeoGebra muss vorher geschlossen sein)
+- `node chat/chat.js --sichtbar` im Hintergrund starten.
+- Die App muss aufgehen und rechts neben den Werkzeugen eine Eingabezeile "Claude" zeigen.
+- Prüfen, dass der Debug-Port antwortet: http://127.0.0.1:9333/json muss eine Seite liefern.
+- Eine Testaufgabe über das DevTools-Protokoll abschicken:
+  - Mit Runtime.evaluate auf der Seite in das Feld #claude-chat input den Text "Berechne 3/5 + 1/4" schreiben und auf .send klicken.
+  - Nach etwa 20 Sekunden muss ggbApplet.getAllObjectNames() ein Objekt mit dem Wert 0.85 enthalten.
+- Läuft etwas nicht, such den Fehler und behebe ihn im Code. Unter Windows wurde das Projekt noch nie getestet. Wahrscheinliche Stellen sind der Start der App und der Aufruf von claude (claude.cmd oder claude.exe) in platform.js.
+- Danach GeoGebra wieder schließen.
+
+6. Bequem starten
+- Linux:
+  - Skript ~/bin/geogebra-chat (ausführbar) mit dem Inhalt: `exec node ~/geogebra-mcp/chat/chat.js "$@"`
+  - Menüeintrag ~/.local/share/applications/geogebra-claude.desktop:
+    - Name=GeoGebra mit Claude
+    - Exec auf das Skript
+    - Icon=org.geogebra.GeoGebra
+- Windows:
+  - Datei geogebra-chat.cmd im Projektordner mit dem Inhalt: `@node "%~dp0chat\chat.js" %*`
+  - Eine Verknüpfung "GeoGebra mit Claude" im Startmenü (%APPDATA%\Microsoft\Windows\Start Menu\Programs) und auf dem Desktop anlegen.
+  - Die Verknüpfung startet die .cmd minimiert und hat das GeoGebra-Symbol (aus der GeoGebra.exe).
+  - Anlegen mit PowerShell und WScript.Shell.
+
+7. Änderungen am Code
+- Hast du für Windows etwas am Code ändern müssen, committe es mit einer kurzen Beschreibung und pushe es ins Repo.
+- Vorher die Git-Identität nur für dieses Repo setzen:
+  `git config user.name codi886`
+  `git config user.email codi886@users.noreply.github.com`
+
+8. Zum Schluss
+- Sag mir kurz, was installiert wurde und wie ich das Programm starte.
+- Merk dir in deinem Memory, wo das Projekt liegt.
+
+So funktioniert das Programm, falls du es zum Reparieren brauchst:
+- server.js ist der MCP-Server.
+  - Er steuert die GeoGebra-App über das Chrome-DevTools-Protokoll auf Port 9333, weil die App eine Electron-App ist.
+  - Alternativ steuert er eine Browser-Seite (public/index.html) über WebSocket auf Port 8765.
+- public/bridge.js enthält die eigentlichen GeoGebra-API-Aufrufe. Es wird bei jedem Aufruf neu in die Seite eingespielt.
+- chat/chat.js startet die App und blendet chat/panel.js ein.
+  - Jede Chat-Eingabe ruft `claude -p` auf, mit nur diesem MCP-Server. Der Prompt kommt über stdin.
+  - Standard ist ein unsichtbares Eingabefeld: auf die leere Fläche rechts neben den Werkzeugen klicken oder Strg+Leertaste drücken, tippen, Enter.
+  - `--sichtbar` zeigt den normalen Chat.
+- In der App funktionieren nur englische GeoGebra-Befehlsnamen (Root, Solve, Extremum …).
+- Läuft GeoGebra schon ohne Debug-Port, kann sich nichts verbinden. Dann GeoGebra schließen und über chat.js neu starten.

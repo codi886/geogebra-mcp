@@ -13,7 +13,11 @@ Beide Ziele verwenden `public/bridge.js` für die eigentlichen GeoGebra-API-Aufr
 
 `geogebra_open`, `geogebra_command`, `geogebra_cas`, `geogebra_list_objects`, `geogebra_get`, `geogebra_delete`, `geogebra_reset`, `geogebra_set_view`, `geogebra_screenshot`, `geogebra_save`, `geogebra_load`, `geogebra_get_xml`
 
-## Installation
+## Installation auf einem neuen PC
+
+Am einfachsten: den Inhalt von `prompt.txt` in Claude Code einfügen. Claude richtet dann alles selbst ein (Linux und Windows).
+
+## Manuelle Installation
 
 ```sh
 npm install
