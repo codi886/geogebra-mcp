@@ -147,6 +147,74 @@ async function openApp() {
   }
 }
 
+// ---------- CAS-Fenster: Eingaben als echte CAS-Zeilen (nur App) ----------
+// Die GeoGebra-API kann keine CAS-Zeilen anlegen. Deshalb wie ein Mensch: letzte Zeile anklicken,
+// Text einfügen (GeoGebra liest eingefügten Text als normale Zeile ein) und Enter drücken.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function cdpCall(method, params = {}) {
+  const c = await cdpConnect();
+  const id = ++c.id;
+  const m = await new Promise((resolve, reject) => {
+    const t = setTimeout(() => { c.pending.delete(id); reject(new Error(`Timeout bei ${method}`)); }, 10000);
+    c.pending.set(id, (msg) => { clearTimeout(t); resolve(msg); });
+    c.ws.send(JSON.stringify({ id, method, params }));
+  });
+  if (m.error) throw new Error(m.error.message);
+  return m.result;
+}
+async function pageEval(expression) {
+  const r = await cdpCall("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split("\n")[0] || r.exceptionDetails.text);
+  return r.result.value;
+}
+const casVisible = () => pageEval(`(() => { const v = [...document.querySelectorAll(".casView")].find((e) => e.getBoundingClientRect().width > 0); return !!v; })()`);
+const casCellCount = () => pageEval(`(ggbApplet.getXML().match(/<cascell>/g) || []).length`);
+
+// Zuweisung "a = 3+4" heißt im CAS "a := 3+4" (dort ist "=" eine Gleichung)
+function toCasInput(cmd) {
+  const m = cmd.match(/^\s*([A-Za-z][A-Za-z0-9_]*(?:\([a-z, ]*\))?)\s*=(?!=)\s*(.+)$/s);
+  if (m && !m[2].includes("=")) return `${m[1]} := ${m[2]}`;
+  return cmd;
+}
+
+async function casEnter(cmd) {
+  const input = toCasInput(cmd);
+  const before = await casCellCount();
+  // Mitte-links der letzten (leeren) Zeile
+  const pos = await pageEval(`(() => {
+    const view = [...document.querySelectorAll(".casView")].find((e) => e.getBoundingClientRect().width > 0);
+    const rows = [...view.querySelectorAll(".CAS-table > tbody > tr")].filter((e) => e.getBoundingClientRect().width > 0);
+    const cell = rows[rows.length - 1].children[1].getBoundingClientRect();
+    return { x: cell.left + 20, y: cell.top + cell.height / 2 };
+  })()`);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await cdpCall("Input.dispatchMouseEvent", { type, x: pos.x, y: pos.y, button: "left", clickCount: 1 });
+  await sleep(200);
+  const pasted = await pageEval(`(() => {
+    const el = document.activeElement;
+    if (!el || el.tagName !== "TEXTAREA") return false;
+    const dt = new DataTransfer();
+    dt.setData("text/plain", ${JSON.stringify(input)});
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+  if (!pasted) throw new Error("CAS-Eingabezeile ließ sich nicht anklicken");
+  await sleep(150);
+  await cdpCall("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await cdpCall("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  // auf das Ergebnis warten (das CAS lädt beim ersten Mal nach)
+  const row = before + 1;
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    if ((await casCellCount()) > before) {
+      const out = await pageEval(`ggbApplet.getValueString("$${row}")`);
+      if (out && out !== "?") return { command: input, ok: true, cas_row: row, output: out };
+    }
+  }
+  const out = await pageEval(`ggbApplet.getValueString("$${row}")`).catch(() => "");
+  return { command: input, ok: !!out, cas_row: row, output: out || "(kein Ergebnis)" };
+}
+
 // ---------- Ziel wählen ----------
 let target = null; // "app" | "browser"
 async function call(method, params = {}, timeoutMs = 20000) {
@@ -195,9 +263,17 @@ server.registerTool("geogebra_open", {
 }));
 
 server.registerTool("geogebra_command", {
-  description: "Führt GeoGebra-Befehle aus wie in der Eingabezeile. Immer ENGLISCHE Befehlsnamen verwenden (funktionieren in jeder Sprache), z.B. 'f(x)=x^2-2', 'A=(1,2)', 'c=Circle(A,3)', 'Root(f)', 'Tangent(A,f)', 'SetColor(f,\"red\")', 'SetCaption(A,\"Text\")'. Gibt pro Befehl Erfolg und neu erzeugte Objekte zurück.",
+  description: "Führt GeoGebra-Befehle aus wie in der Eingabezeile. Immer ENGLISCHE Befehlsnamen verwenden (funktionieren in jeder Sprache), z.B. 'f(x)=x^2-2', 'A=(1,2)', 'c=Circle(A,3)', 'Root(f)', 'Tangent(A,f)', 'SetColor(f,\"red\")', 'SetCaption(A,\"Text\")'. Gibt pro Befehl Erfolg und neu erzeugte Objekte zurück. Ist in der App das CAS-Fenster offen, landen die Befehle automatisch als CAS-Zeilen dort (Zuweisungen 'a = …' werden zu 'a := …'), und das Ergebnis jeder Zeile wird zurückgegeben.",
   inputSchema: { commands: z.array(z.string()).min(1).describe("Ein Befehl pro Eintrag, in Reihenfolge") },
-}, wrap(async ({ commands }) => text(await call("eval", { commands }))));
+}, wrap(async ({ commands }) => {
+  await call("ready"); // legt das Ziel fest
+  if (target === "app" && (await casVisible())) {
+    const out = [];
+    for (const c of commands) out.push(await casEnter(c));
+    return text({ view: "CAS", results: out });
+  }
+  return text(await call("eval", { commands }));
+}));
 
 server.registerTool("geogebra_cas", {
   description: "Wertet einen Ausdruck mit dem GeoGebra-CAS aus (symbolisch), z.B. 'Solve(x^2-4=0)', 'Derivative(sin(x)*x)', 'Integral(x^2,0,1)'.",

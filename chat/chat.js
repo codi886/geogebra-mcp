@@ -22,6 +22,14 @@ Regeln:
 - Englische Befehlsnamen verwenden.
 - Antworte kurz auf Deutsch: was du eingegeben hast und das Ergebnis. Kein Markdown außer \`code\` und **fett**.`;
 
+// ---------- nur eine Instanz ----------
+const LOCK = path.join(os.tmpdir(), `geogebra-chat-${APP_PORT}.pid`);
+try {
+  const old = Number(fs.readFileSync(LOCK, "utf8"));
+  if (old && old !== process.pid) { process.kill(old, 0); log(`läuft schon (PID ${old})`); process.exit(0); }
+} catch {} // keine Datei oder Prozess existiert nicht mehr
+fs.writeFileSync(LOCK, String(process.pid));
+
 // ---------- App starten bzw. finden ----------
 async function targets() {
   const r = await fetch(`http://127.0.0.1:${APP_PORT}/json`, { signal: AbortSignal.timeout(1000) });
@@ -90,7 +98,7 @@ fs.writeFileSync(MCP_CFG, JSON.stringify({
 }));
 const SYS_FILE = path.join(os.tmpdir(), `geogebra-chat-system-${process.pid}.txt`);
 fs.writeFileSync(SYS_FILE, SYSTEM);
-process.on("exit", () => { for (const f of [MCP_CFG, SYS_FILE]) try { fs.unlinkSync(f); } catch {} });
+process.on("exit", () => { for (const f of [MCP_CFG, SYS_FILE, LOCK]) try { fs.unlinkSync(f); } catch {} });
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(0));
 
 let sessionId = null;

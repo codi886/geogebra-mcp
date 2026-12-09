@@ -80,4 +80,5 @@ So funktioniert das Programm, falls du es zum Reparieren brauchst:
   - Standard ist ein unsichtbares Eingabefeld: auf die leere Fläche rechts neben den Werkzeugen klicken oder Strg+Leertaste drücken, tippen, Enter.
   - `--sichtbar` zeigt den normalen Chat.
 - In der App funktionieren nur englische GeoGebra-Befehlsnamen (Root, Solve, Extremum …).
+- Ist das CAS-Fenster offen, tippt server.js die Befehle als echte CAS-Zeilen ein: letzte Zeile anklicken, Text einfügen, Enter. Das geht über DevTools-Input-Events. Aus "a = …" wird dabei "a := …".
 - Läuft GeoGebra schon ohne Debug-Port, kann sich nichts verbinden. Dann GeoGebra schließen und über chat.js neu starten.
