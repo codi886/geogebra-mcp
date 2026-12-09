@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>GeoGebra ↔ Claude</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #fff; }
+  #bar { height: 28px; display: flex; align-items: center; gap: 12px; padding: 0 10px;
+         font-size: 13px; background: #f3f3f3; border-bottom: 1px solid #ddd; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #c33; }
+  #dot.on { background: #2a2; }
+  #ggb { width: 100%; height: calc(100% - 29px); }
+</style>
+<script src="https://www.geogebra.org/apps/deployggb.js"></script>
+<script src="/bridge.js"></script>
+</head>
+<body>
+<div id="bar"><span id="dot"></span><span id="status">Verbinde mit Claude …</span><span id="app"></span></div>
+<div id="ggb"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const appName = params.get("app") || "classic";
+document.getElementById("app").textContent = "App: " + appName;
+let api = null, ws = null;
+
+const applet = new GGBApplet({
+  appName,
+  width: window.innerWidth,
+  height: window.innerHeight - 29,
+  showToolBar: true, showAlgebraInput: true, showMenuBar: true,
+  enableShiftDragZoom: true, scaleContainerClass: "ggbcontainer",
+  language: "de",
+  appletOnLoad: (a) => { api = a; connect(); },
+}, true);
+window.addEventListener("load", () => applet.inject("ggb"));
+window.addEventListener("resize", () => api && api.setSize(window.innerWidth, window.innerHeight - 29));
+
+function setStatus(on, text) {
+  document.getElementById("dot").className = on ? "on" : "";
+  document.getElementById("status").textContent = text;
+}
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => setStatus(true, "Mit Claude verbunden");
+  ws.onclose = () => { setStatus(false, "Getrennt – neuer Versuch …"); setTimeout(connect, 1500); };
+  ws.onmessage = async (ev) => {
+    const { id, method, params } = JSON.parse(ev.data);
+    try {
+      if (method === "reload") {
+        ws.send(JSON.stringify({ id, result: true }));
+        location.search = "?app=" + encodeURIComponent(params.app);
+        return;
+      }
+      if (method === "app") { ws.send(JSON.stringify({ id, result: appName })); return; }
+      const result = await window.__claudeGGB.run(method, params);
+      ws.send(JSON.stringify({ id, result }));
+    } catch (e) {
+      ws.send(JSON.stringify({ id, error: String(e && e.message || e) }));
+    }
+  };
+}
+</script>
+</body>
+</html>
